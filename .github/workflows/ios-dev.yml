@@ -1,0 +1,77 @@
+name: Build iOS Dev IPA (Free)
+
+on:
+  workflow_dispatch:  # Executa manualmente quando quiser
+  push:
+    branches: [ main ]
+    paths:
+      - 'lib/**'
+      - 'ios/**'
+      - 'pubspec.yaml'
+
+jobs:
+  build-ios-dev:
+    runs-on: macos-13  # Runner gratuito da GitHub
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.0'
+          channel: 'stable'
+      
+      - name: Install dependencies
+        run: |
+          flutter pub get
+          cd ios && pod install && cd ..
+      
+      # Decodifica o provisioning profile (você vai adicionar como secret)
+      - name: Setup provisioning profile
+        run: |
+          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+          echo "${{ secrets.DEV_PROVISIONING_PROFILE }}" | base64 -d > ~/Library/MobileDevice/Provisioning\ Profiles/cadastro.mobileprovision
+      
+      # Configura code signing com conta gratuita
+      - name: Configure code signing
+        run: |
+          cd ios
+          sed -i '' 's/DEVELOPMENT_TEAM = "";/DEVELOPMENT_TEAM = "${{ secrets.APPLE_TEAM_ID }}";/' Runner.xcodeproj/project.pbxproj
+          sed -i '' 's/CODE_SIGN_IDENTITY = "";/CODE_SIGN_IDENTITY = "iPhone Developer";/' Runner.xcodeproj/project.pbxproj
+          sed -i '' 's/PROVISIONING_PROFILE_SPECIFIER = "";/PROVISIONING_PROFILE_SPECIFIER = "cadastro";/' Runner.xcodeproj/project.pbxproj
+          cd ..
+      
+      - name: Build IPA (Development)
+        run: |
+          flutter build ipa \
+            --debug \
+            --config-only \
+            --no-codesign \
+            --build-name=1.0.0 \
+            --build-number=${{ github.run_number }}
+          
+          # Usa xcodebuild para gerar o .ipa com signing gratuito
+          cd ios
+          xcodebuild -workspace Runner.xcworkspace \
+            -scheme Runner \
+            -configuration Debug \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/cadastro.xcarchive \
+            archive \
+            CODE_SIGN_IDENTITY="iPhone Developer" \
+            DEVELOPMENT_TEAM="${{ secrets.APPLE_TEAM_ID }}" \
+            PROVISIONING_PROFILE_SPECIFIER="cadastro" \
+            OTHER_CODE_SIGN_FLAGS="--sign --force"
+          
+          xcodebuild -exportArchive \
+            -archivePath build/cadastro.xcarchive \
+            -exportPath build/ios/ipa \
+            -exportOptionsPlist ExportOptions-Dev.plist \
+            CODE_SIGN_IDENTITY="iPhone Developer"
+      
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: cadastro-dev-ipa
+          path: build/ios/ipa/*.ipa
